@@ -70,6 +70,7 @@ message Event {
     bool verified = 2;
     oneof Type {
       GitRepositoryStatus gitRepositoryStatus = 3;
+      ManifestStatus manifestStatus = 4;
     }
   }
   message Log {
@@ -132,9 +133,17 @@ message Git {
   string main_branch_name = 12;
 }
 
+message Manifest {
+  string hostname = 1;
+  string rev = 2;
+  string store_path = 3;
+  google.protobuf.Timestamp updated_at = 4;
+}
+
 message Source {
   oneof source {
     Git git = 1;
+    Manifest manifest = 2;
   }
 }
 
@@ -244,6 +253,7 @@ message Fetcher {
   google.protobuf.BoolValue is_fetching = 1;
   oneof status {
     GitRepositoryStatus git_repository_status = 2;
+    ManifestStatus manifest_status = 3;
   }
 }
 
@@ -281,6 +291,13 @@ message GitRepositoryStatus {
   string main_branch_name = 11;
   repeated Remote remotes = 12;
   string error_msg = 13;
+}
+
+message ManifestStatus {
+  string url = 1;
+  Manifest manifest = 2;
+  google.protobuf.Timestamp fetched_at = 3;
+  string error_msg = 4;
 }
 
 message DeployerState {

@@ -38,6 +38,15 @@ type Auth struct {
 	Username          string
 }
 
+// Manifest is the manifest mode configuration. A nil Manifest in the
+// Configuration keeps the default Git behavior.
+type Manifest struct {
+	URL          string `yaml:"url"`
+	CacheURL     string `yaml:"cache_url"`
+	PollInterval int    `yaml:"poll_interval"`
+	Operation    string `yaml:"operation"`
+}
+
 type Branch struct {
 	Name string `yaml:"name"`
 	// TODO: use it
@@ -56,9 +65,9 @@ type HttpServer struct {
 }
 
 type Grpc struct {
-	UnixSocketPath    string `yaml:"unix_socket_path"`
-	UnixSocketMode    string `yaml:"unix_socket_mode"`
-	UnixSocketGroup   string `yaml:"unix_socket_group"`
+	UnixSocketPath  string `yaml:"unix_socket_path"`
+	UnixSocketMode  string `yaml:"unix_socket_mode"`
+	UnixSocketGroup string `yaml:"unix_socket_group"`
 }
 
 type Confirmer struct {
@@ -87,13 +96,17 @@ type Configuration struct {
 	Exporter              HttpServer `yaml:"exporter"`
 	GpgPublicKeyPaths     []string   `yaml:"gpg_public_key_paths"`
 	SshAllowedSignersPath string     `yaml:"ssh_allowed_signers_path"`
-	PostDeploymentCommand string     `yaml:"post_deployment_command"`
-	PostBuildCommand      string     `yaml:"post_build_command"`
-	BuildConfirmer        Confirmer  `yaml:"build_confirmer"`
-	DeployConfirmer       Confirmer  `yaml:"deploy_confirmer"`
-	Retention             Retention  `yaml:"retention"`
-	EvalTimeout           int        `yaml:"eval_timeout"`
-	BuildTimeout          int        `yaml:"build_timeout"`
-	BuildAttemptsLimit    int        `yaml:"build_attempts_limit"`
-	BuildRetryTimer       int        `yaml:"build_retry_timer"`
+	// Manifest selects manifest mode when non nil. Manifest mode does not use
+	// the Git configuration above and is rejected when remotes or submodules
+	// are set.
+	Manifest              *Manifest `yaml:"manifest"`
+	PostDeploymentCommand string    `yaml:"post_deployment_command"`
+	PostBuildCommand      string    `yaml:"post_build_command"`
+	BuildConfirmer        Confirmer `yaml:"build_confirmer"`
+	DeployConfirmer       Confirmer `yaml:"deploy_confirmer"`
+	Retention             Retention `yaml:"retention"`
+	EvalTimeout           int       `yaml:"eval_timeout"`
+	BuildTimeout          int       `yaml:"build_timeout"`
+	BuildAttemptsLimit    int       `yaml:"build_attempts_limit"`
+	BuildRetryTimer       int       `yaml:"build_retry_timer"`
 }

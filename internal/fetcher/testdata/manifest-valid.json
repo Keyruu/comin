@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "hostname": "shard",
+  "rev": "0123456789abcdef0123456789abcdef01234567",
+  "store_path": "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-nixos-system-shard-example",
+  "updated_at": "2026-12-10T12:34:56Z"
+}
