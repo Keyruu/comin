@@ -27,7 +27,8 @@ func RunPostCommand(command, phase string, g *pb.Generation, status, errMsg stri
 		"COMIN_GIT_SHA="+gitSha(g),
 		"COMIN_GIT_REF="+gitRef(g),
 		"COMIN_GIT_MSG="+gitMessage(g),
-		"COMIN_HOSTNAME="+cominHostname(g),
+		"COMIN_REVISION="+pb.Revision(g),
+		"COMIN_HOSTNAME="+pb.Hostname(g),
 		"COMIN_GENERATION="+cominGeneration(g),
 		"COMIN_STATUS="+status,
 		"COMIN_ERROR_MSG="+errMsg,
@@ -61,13 +62,6 @@ func gitRef(g *pb.Generation) string {
 func gitMessage(g *pb.Generation) string {
 	if g.Source != nil && g.Source.GetGit() != nil {
 		return strings.Trim(g.Source.GetGit().SelectedCommitMsg, "\n")
-	}
-	return ""
-}
-
-func cominHostname(g *pb.Generation) string {
-	if g.Source != nil && g.Source.GetGit() != nil {
-		return g.Source.GetGit().Hostname
 	}
 	return ""
 }

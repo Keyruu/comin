@@ -16,9 +16,12 @@ import (
 	"github.com/nlewo/comin/internal/deployer"
 	"github.com/nlewo/comin/internal/executor"
 	"github.com/nlewo/comin/internal/fetcher"
+	"github.com/nlewo/comin/internal/profile"
 	"github.com/nlewo/comin/internal/prometheus"
 	"github.com/nlewo/comin/internal/scheduler"
 	"github.com/nlewo/comin/internal/store"
+	"github.com/nlewo/comin/internal/types"
+	"github.com/nlewo/comin/internal/utils"
 	"github.com/nlewo/comin/pkg/protobuf"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -42,7 +45,7 @@ type Manager struct {
 	prometheus      prometheus.Prometheus
 	storage         *store.Store
 	scheduler       scheduler.Scheduler
-	Fetcher         *fetcher.GitFetcher
+	Fetcher         fetcher.Fetcher
 	Builder         *builder.Builder
 	deployer        *deployer.Deployer
 	executor        executor.Executor
@@ -50,6 +53,23 @@ type Manager struct {
 	DeployConfirmer *Confirmer
 
 	configurationOperations ConfigurationOperations
+
+	// manifest is nil in Git mode. It selects the only mode where the output
+	// comes from a published document instead of a Git commit.
+	manifest *types.Manifest
+	// manifestDesired is the last valid published output. Work is serialized
+	// until activation, so a newer poll only replaces this value.
+	manifestDesired *protobuf.Manifest
+	// manifestActiveUUID is the manifest generation in flight from evaluation
+	// until its deployment is done.
+	manifestActiveUUID string
+	// deploymentDoneCh hands finished deployments to the event loop, so the
+	// manifest state above is only touched by that goroutine.
+	deploymentDoneCh chan *protobuf.Deployment
+	// currentSystem and systemProfile report the actual host state. They are
+	// fields so tests can describe a host without NixOS.
+	currentSystem func() string
+	systemProfile func() string
 
 	isSuspended bool
 
@@ -62,14 +82,17 @@ type Manager struct {
 }
 
 func filterEvents(event *protobuf.Event) bool {
-	_, ok := event.Type.(*protobuf.Event_Fetched_)
-	return ok
+	switch event.Type.(type) {
+	case *protobuf.Event_Fetched_, *protobuf.Event_ConfirmationCancelledType:
+		return true
+	}
+	return false
 }
 
 func New(s *store.Store,
 	p prometheus.Prometheus,
 	sched scheduler.Scheduler,
-	fetcher *fetcher.GitFetcher,
+	fetcher fetcher.Fetcher,
 	builder *builder.Builder,
 	deployer *deployer.Deployer,
 	machineId string,
@@ -79,6 +102,7 @@ func New(s *store.Store,
 	deployConfirmer *Confirmer,
 	broker *broker.Broker,
 	configurationOperations ConfigurationOperations,
+	manifest *types.Manifest,
 ) *Manager {
 
 	m := &Manager{
@@ -98,6 +122,10 @@ func New(s *store.Store,
 		DeployConfirmer:         deployConfirmer,
 		broker:                  broker,
 		configurationOperations: configurationOperations,
+		manifest:                manifest,
+		deploymentDoneCh:        make(chan *protobuf.Deployment),
+		currentSystem:           utils.CurrentSystem,
+		systemProfile:           profile.SystemProfile,
 		brokerEvents:            broker.SubscribeWithFilter("manager", filterEvents),
 	}
 	return m
@@ -122,6 +150,12 @@ func (m *Manager) toState() *protobuf.State {
 }
 
 func (m *Manager) DeploymentLatestSubmit(operation string) error {
+	if m.manifest != nil {
+		// A manual activation would race the copy that repoints the shared GC
+		// root and bypass the serialization of the manifest loop. A manifest
+		// release is retried by the next poll: 'comin fetch' triggers one.
+		return fmt.Errorf("manager: resubmitting a deployment is not supported in manifest mode, the published manifest is reconciled by a fetch")
+	}
 	latest := m.storage.GetDeploymentLastest()
 	if latest == nil {
 		return fmt.Errorf("manager: no previous deployment")
@@ -168,8 +202,19 @@ func (m *Manager) FetchAndBuild(ctx context.Context) {
 		for {
 			select {
 			case e := <-m.brokerEvents:
+				if cancelled := e.GetConfirmationCancelledType(); cancelled != nil {
+					m.onManifestConfirmationCancelled(ctx, cancelled.GetUuid())
+					continue
+				}
 				if fetched := e.GetFetched(); fetched != nil {
+					if fetched.GetManifestStatus() != nil {
+						m.onManifestFetched(ctx, fetched)
+						continue
+					}
 					rs := fetched.GetGitRepositoryStatus()
+					if rs == nil {
+						continue
+					}
 					// Check if the repository has been updated by comparing with last fetched state
 					updated := m.lastFetchedCommitId != rs.SelectedCommitId ||
 						(m.lastFetchedBranchIsTesting != nil && rs.SelectedBranchIsTesting != nil &&
@@ -198,6 +243,10 @@ func (m *Manager) FetchAndBuild(ctx context.Context) {
 					continue
 				}
 				if generation.EvalErr != "" {
+					// A manifest evaluation has no subprocess that could fail slowly:
+					// do not stay serialized on it.
+					m.clearManifestGeneration(generationUUID)
+					m.reconcileManifest(ctx)
 					continue
 				}
 				if generation.MachineId != "" && m.machineId != generation.MachineId {
@@ -207,6 +256,12 @@ func (m *Manager) FetchAndBuild(ctx context.Context) {
 					m.BuildConfirmer.Submit(generationUUID)
 				}
 			case generationUUID := <-m.BuildConfirmer.confirmed:
+				if m.manifest != nil && generationUUID != m.manifestActiveUUID {
+					// A cancelled or superseded generation must not be built, even
+					// when its confirmation arrives late.
+					logrus.Infof("manager: the build confirmation of the generation %s is ignored: it is not the in-flight generation", generationUUID)
+					continue
+				}
 				m.Builder.SubmitBuild(ctx, generationUUID)
 
 			case generationUUID := <-m.Builder.BuildDone:
@@ -216,25 +271,50 @@ func (m *Manager) FetchAndBuild(ctx context.Context) {
 					continue
 				}
 				if generation.BuildErr == "" {
-					git := generation.Source.GetGit()
-					logrus.Infof("manager: a generation is available for deployment with commit %s", git.SelectedCommitId)
-					operation := m.getOperationFromConfigurationOperations(git.SelectedRemoteName, git.SelectedBranchName)
-					if !m.deployer.IsAlreadyDeployed(&generation, operation) {
-						m.DeployConfirmer.Submit(generationUUID)
+					operation := m.getOperation(&generation)
+					if git := generation.Source.GetGit(); git != nil {
+						logrus.Infof("manager: a generation is available for deployment with commit %s", git.SelectedCommitId)
+						if !m.deployer.IsAlreadyDeployed(&generation, operation) {
+							m.DeployConfirmer.Submit(generationUUID)
+						}
+					} else {
+						logrus.Infof("manager: a generation is available for deployment with the manifest output %s", generation.OutPath)
+						if !m.manifestDeployed(generation.OutPath, operation) {
+							m.DeployConfirmer.Submit(generationUUID)
+							continue
+						}
+						m.clearManifestGeneration(generationUUID)
+						m.reconcileManifest(ctx)
 					}
 				} else {
 					logrus.Debugf("manager: the generation %s is not being deployed because it has the error: %s", generationUUID, generation.BuildErr)
+					m.onManifestBuildFailure(ctx, &generation, generationUUID)
 				}
+			case dpl := <-m.deploymentDoneCh:
+				m.onManifestDeploymentDone(ctx, dpl)
 			case generationUUID := <-m.DeployConfirmer.confirmed:
 				generation, err := m.storage.GenerationGet(generationUUID)
 				if err != nil {
 					logrus.Error(err)
 					continue
 				}
-				git := generation.Source.GetGit()
-				operation := m.getOperationFromConfigurationOperations(git.SelectedRemoteName, git.SelectedBranchName)
+				operation := m.getOperation(&generation)
+				if m.manifest != nil && generationUUID != m.manifestActiveUUID {
+					// A cancelled or superseded generation must not be deployed,
+					// even when its confirmation arrives late.
+					logrus.Infof("manager: the deploy confirmation of the generation %s is ignored: it is not the in-flight generation", generationUUID)
+					continue
+				}
+				if m.manifest != nil && m.manifestDeployed(generation.OutPath, operation) {
+					// Something else (or a rollback) already decided this output.
+					m.clearManifestGeneration(generationUUID)
+					m.reconcileManifest(ctx)
+					continue
+				}
 				reason := fmt.Sprintf("The generation %s needs to be deployed", generationUUID)
-				m.deployer.Submit(&generation, operation, false, reason)
+				// In manifest mode the check above is the dedup: the deployer's
+				// same-output skip ignores the result and would strand a retry.
+				m.deployer.Submit(&generation, operation, m.manifest != nil, reason)
 			}
 		}
 	}()
@@ -260,6 +340,182 @@ func (m *Manager) getOperationFromConfigurationOperations(remote, branch string)
 	return
 }
 
+// getOperation returns the operation a generation is deployed with. Manifest
+// mode only has the operation configured next to the manifest URL.
+func (m *Manager) getOperation(g *protobuf.Generation) string {
+	if m.manifest != nil {
+		return m.manifest.Operation
+	}
+	git := g.Source.GetGit()
+	if git == nil {
+		return types.OperationTest
+	}
+	return m.getOperationFromConfigurationOperations(git.SelectedRemoteName, git.SelectedBranchName)
+}
+
+func (m *Manager) onManifestFetched(ctx context.Context, fetched *protobuf.Event_Fetched) {
+	status := fetched.GetManifestStatus()
+	if status.GetManifest() == nil {
+		// A fetch error only updates the fetch status: keep the last valid
+		// manifest and let the retry happen on the next poll.
+		return
+	}
+	if !fetched.Verified {
+		logrus.Infof("manager: the manifest of %s is ignored because it is not verified", status.Url)
+		return
+	}
+	m.manifestDesired = status.GetManifest()
+	m.dropObsoleteManifestBuild()
+	m.reconcileManifest(ctx)
+}
+
+// reconcileManifest starts the work for the latest published output. Work is
+// serialized until activation: while a manifest generation is in flight a poll
+// only replaces the desired output, which is reconciled once that generation
+// has been activated or skipped (upstream #224).
+func (m *Manager) reconcileManifest(ctx context.Context) {
+	if m.manifest == nil || m.manifestDesired == nil || m.manifestActiveUUID != "" || m.deployer.IsDeploying() {
+		return
+	}
+	manifest := m.manifestDesired
+	if m.manifestDeployed(manifest.StorePath, m.manifest.Operation) {
+		logrus.Infof("manager: the manifest output %s is already deployed with operation %s", manifest.StorePath, m.manifest.Operation)
+		return
+	}
+	logrus.Infof("manager: a generation is evaluating for the manifest output %s (%s)", manifest.StorePath, manifest.Rev)
+	generation := m.storage.NewManifestGeneration(manifest, m.Builder.GetBuildAttemptsLimit())
+	m.manifestActiveUUID = generation.Uuid
+	if err := m.Builder.Eval(ctx, &generation); err != nil {
+		logrus.Error(err)
+		m.manifestActiveUUID = ""
+	}
+}
+
+// manifestDeployed reports whether the published output is in effect, or is
+// staged for the next boot, so it must not be enqueued again.
+func (m *Manager) manifestDeployed(outPath, operation string) bool {
+	// The running system is the only proof an activation succeeded: the Linux
+	// deployer writes the system profile before it runs switch-to-configuration,
+	// so a stale profile or a done record must never mask a rollback.
+	if m.currentSystem() != outPath {
+		return m.manifestStagedForReboot(outPath, operation)
+	}
+	if operation == types.OperationSwitch {
+		return m.systemProfile() == outPath
+	}
+	return true
+}
+
+// manifestStagedForReboot reports a switch that switch-inhibitors downgraded to
+// boot: the output is in the system profile and takes effect on the next boot.
+// That is pending reboot, not an active system, and repeating it now would
+// loop because the inhibitors are still there.
+func (m *Manager) manifestStagedForReboot(outPath, operation string) bool {
+	if operation != types.OperationSwitch || m.systemProfile() != outPath {
+		return false
+	}
+	previous := m.deployer.Deployment()
+	return previous != nil &&
+		previous.Generation.GetOutPath() == outPath &&
+		previous.Operation == types.OperationBoot &&
+		previous.Status == store.StatusToString(store.Done)
+}
+
+// onManifestBuildFailure stops waiting on manifest work the builder will not
+// retry, so a later poll can try the published output again.
+func (m *Manager) onManifestBuildFailure(ctx context.Context, generation *protobuf.Generation, uuid string) {
+	if generation.Source.GetManifest() == nil {
+		return
+	}
+	if m.dropObsoleteManifestBuild() {
+		// The published output moved on: never retry an obsolete path.
+		m.reconcileManifest(ctx)
+		return
+	}
+	if generation.BuildStatus == store.BuildCanceled.String() || buildRetriesExhausted(generation) {
+		// The builder will not retry this copy: release the serialization and let
+		// the next poll try the same output again. Reconciling now would spin.
+		logrus.Infof("manager: the copy of the manifest output %s is not retried by the builder, waiting for the next poll", generation.OutPath)
+		m.clearManifestGeneration(uuid)
+	}
+}
+
+// buildRetriesExhausted mirrors the builder's own retry limit check.
+func buildRetriesExhausted(generation *protobuf.Generation) bool {
+	return generation.BuildAttemptsLimit > 0 && generation.AttemptNumber >= generation.BuildAttemptsLimit
+}
+
+// onManifestDeploymentDone releases the in-flight output. Only a newer release
+// published meanwhile is reconciled now: a failed, skipped (switch inhibitors
+// turn the operation into a null one) or rolled back activation of the current
+// published output waits for the next poll instead of looping.
+func (m *Manager) onManifestDeploymentDone(ctx context.Context, dpl *protobuf.Deployment) {
+	if m.manifest == nil || dpl.Generation.GetUuid() != m.manifestActiveUUID {
+		return
+	}
+	m.clearManifestGeneration(dpl.Generation.GetUuid())
+	outPath := dpl.Generation.GetOutPath()
+	if m.manifestDesired.GetStorePath() != outPath {
+		// A newer release was published meanwhile: continue with it now.
+		m.reconcileManifest(ctx)
+		return
+	}
+	if dpl.Status != store.StatusToString(store.Done) {
+		// A failed activation is retried on the next poll, not now.
+		logrus.Infof("manager: the deployment of the manifest output %s failed, waiting for the next poll", outPath)
+		return
+	}
+	if !m.manifestDeployed(outPath, m.manifest.Operation) {
+		// The deployer skips the activation when switch inhibitors turn the
+		// operation into a null one, and still records a done deployment.
+		logrus.Infof("manager: the deployment of the manifest output %s did not activate it, waiting for the next poll", outPath)
+	}
+}
+
+// onManifestConfirmationCancelled releases a cancelled generation so newer
+// manifests are not blocked. The cancelled output is not retried until the next
+// poll: a cancellation must not be undone immediately.
+func (m *Manager) onManifestConfirmationCancelled(ctx context.Context, uuid string) {
+	if m.manifest == nil || uuid == "" || uuid != m.manifestActiveUUID {
+		return
+	}
+	logrus.Infof("manager: the confirmation of the generation %s has been cancelled", uuid)
+	generation, err := m.storage.GenerationGet(uuid)
+	m.clearManifestGeneration(uuid)
+	if err == nil && m.manifestDesired.GetStorePath() != generation.OutPath {
+		m.reconcileManifest(ctx)
+	}
+}
+
+// dropObsoleteManifestBuild releases a failed or canceled copy whose output is
+// no longer the published one, so the next attempt targets the new output
+// instead of retrying a path the publisher may have already dropped.
+func (m *Manager) dropObsoleteManifestBuild() bool {
+	if m.manifestActiveUUID == "" || m.manifestDesired == nil {
+		return false
+	}
+	generation, err := m.storage.GenerationGet(m.manifestActiveUUID)
+	if err != nil {
+		m.manifestActiveUUID = ""
+		return false
+	}
+	if generation.OutPath == m.manifestDesired.GetStorePath() {
+		return false
+	}
+	if generation.BuildStatus != store.BuildFailed.String() && generation.BuildStatus != store.BuildCanceled.String() {
+		return false
+	}
+	logrus.Infof("manager: the manifest output %s has been replaced by %s, the failed copy is not retried", generation.OutPath, m.manifestDesired.GetStorePath())
+	m.clearManifestGeneration(generation.Uuid)
+	return true
+}
+
+func (m *Manager) clearManifestGeneration(uuid string) {
+	if m.manifest != nil && uuid == m.manifestActiveUUID {
+		m.manifestActiveUUID = ""
+	}
+}
+
 func (m *Manager) Run(ctx context.Context) {
 	logrus.Infof("manager: starting with machineId=%s", m.machineId)
 	lastDpl := m.deployer.State().Deployment
@@ -280,6 +536,9 @@ func (m *Manager) Run(ctx context.Context) {
 				e := &protobuf.Event_RebootRequired{Deployment: dpl}
 				m.broker.Publish(&protobuf.Event{Type: &protobuf.Event_RebootRequired_{RebootRequired: e}, CreatedAt: timestamppb.New(time.Now().UTC())})
 			}
+			// The event loop decides what a finished deployment means for the
+			// published output. It is the only goroutine touching that state.
+			m.deploymentDoneCh <- dpl
 			if dpl.RestartComin.GetValue() {
 				// TODO: stop contexts
 				logrus.Infof("manager: comin needs to be restarted")

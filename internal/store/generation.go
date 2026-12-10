@@ -151,6 +151,25 @@ func (s *Store) NewGeneration(hostname, repositoryDir, systemAttr string, rs *pr
 	return
 }
 
+// NewManifestGeneration creates a generation whose source is a published
+// manifest: there is no commit, branch, remote or derivation.
+func (s *Store) NewManifestGeneration(manifest *protobuf.Manifest, buildAttemptsLimit int) (g protobuf.Generation) {
+	g = protobuf.Generation{
+		Uuid: uuid.New().String(),
+		Source: &protobuf.Source{
+			Source: &protobuf.Source_Manifest{
+				Manifest: proto.CloneOf(manifest),
+			},
+		},
+		EvalStatus:         EvalInit.String(),
+		BuildStatus:        BuildInit.String(),
+		AttemptNumber:      0,
+		BuildAttemptsLimit: int32(buildAttemptsLimit),
+	}
+	s.persisted.Generations = append(s.persisted.Generations, &g)
+	return
+}
+
 func GenerationShow(g *protobuf.Generation) {
 	padding := "    "
 	fmt.Printf("%sGeneration UUID %s\n", padding, g.Uuid)
@@ -158,6 +177,11 @@ func GenerationShow(g *protobuf.Generation) {
 		git := g.Source.GetGit()
 		fmt.Printf("%sCommit ID %s from %s/%s\n", padding, git.SelectedCommitId, git.SelectedRemoteName, git.SelectedBranchName)
 		fmt.Printf("%sCommit message: %s\n", padding, strings.Trim(git.SelectedCommitMsg, "\n"))
+	}
+	if g.Source != nil && g.Source.GetManifest() != nil {
+		manifest := g.Source.GetManifest()
+		fmt.Printf("%sManifest revision %s\n", padding, manifest.Rev)
+		fmt.Printf("%sManifest store path %s\n", padding, manifest.StorePath)
 	}
 
 	if g.EvalStatus == EvalInit.String() {
@@ -290,13 +314,15 @@ func (s *Store) GenerationBuildFinished(uuid string, buildErr error) error {
 		// in order to avoid the Nix garbage collector to
 		// remove this store path which could be used later by
 		// the deployment step.
-		if _, err := os.Lstat(s.generationGcRoot); err == nil {
-			if err := os.Remove(s.generationGcRoot); err != nil {
+		// A manifest copy already registered this root before the build
+		// finished: keep it instead of leaving the path unrooted.
+		if target, err := os.Readlink(s.generationGcRoot); err != nil || target != g.OutPath {
+			if err := os.Remove(s.generationGcRoot); err != nil && !errors.Is(err, os.ErrNotExist) {
 				logrus.Error(err)
 			}
-		}
-		if err := os.Symlink(g.OutPath, s.generationGcRoot); err != nil {
-			logrus.Errorf("Could not create the gcroot symlink for the generation %s: %s", g.Uuid, err)
+			if err := os.Symlink(g.OutPath, s.generationGcRoot); err != nil {
+				logrus.Errorf("Could not create the gcroot symlink for the generation %s: %s", g.Uuid, err)
+			}
 		}
 	} else if errors.Is(buildErr, context.Canceled) {
 		g.BuildStatus = BuildCanceled.String()

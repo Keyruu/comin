@@ -45,6 +45,9 @@ type Deployer struct {
 
 	isSuspended atomic.Bool
 	resumeCh    chan struct{}
+	// CurrentStorepaths reports the booted and running systems. New defaults to
+	// the host; it is exported so tests can describe one.
+	CurrentStorepaths func() (string, string)
 	// This is true when the runner is actually suspended. This is
 	// mainly used for testing purpose.
 	runnerIsSuspended atomic.Bool
@@ -100,6 +103,9 @@ func showDeployment(padding string, d *protobuf.Deployment) {
 		fmt.Printf("%sCommit ID %s from %s/%s\n", padding, git.SelectedCommitId, git.SelectedRemoteName, git.SelectedBranchName)
 		fmt.Printf("%sCommit message %s\n", padding, strings.Trim(git.SelectedCommitMsg, "\n"))
 	}
+	if manifest := d.Generation.Source.GetManifest(); manifest != nil {
+		fmt.Printf("%sManifest revision %s\n", padding, manifest.Rev)
+	}
 	fmt.Printf("%sOutpath %s\n", padding, d.Generation.OutPath)
 }
 
@@ -124,7 +130,8 @@ func New(store *store.Store, deployFunc DeployFunc, previousDeployment *protobuf
 		postDeploymentCommand: postDeploymentCommand,
 		broker:                b,
 
-		resumeCh: make(chan struct{}, 1),
+		resumeCh:          make(chan struct{}, 1),
+		CurrentStorepaths: utils.GetBootedAndCurrentStorepaths,
 	}
 	deployer.deployment.Store(previousDeployment)
 
@@ -222,7 +229,7 @@ func (d *Deployer) Run(ctx context.Context) {
 			d.GenerationToDeploy = nil
 			d.mu.Unlock()
 			logrus.Infof("deployer: deploying generation %s with the submitted operation %s", g.Uuid, operationSubmitted)
-			booted, current := utils.GetBootedAndCurrentStorepaths()
+			booted, current := d.CurrentStorepaths()
 			dpl := d.store.NewDeployment(g, operationSubmitted, d.Reason, booted, current)
 			operationComputed := dpl.Operation
 			d.mu.Lock()

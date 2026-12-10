@@ -76,6 +76,12 @@ func (s *Store) GetState() *protobuf.Store {
 	return s.persisted
 }
 
+// GenerationGcRootPath is the root of the last built generation. The manifest
+// executor registers it at copy time so an output is rooted before activation.
+func (s *Store) GenerationGcRootPath() string {
+	return s.generationGcRoot
+}
+
 func (s *Store) DeploymentList() []*protobuf.Deployment {
 	s.mu.Lock()
 	defer s.mu.Unlock()

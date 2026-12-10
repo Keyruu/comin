@@ -25,7 +25,7 @@ func TestFetcher(t *testing.T) {
 
 	for i := range 2 {
 		assert.False(t, f.IsFetching())
-		f.TriggerFetch([]string{"remote"})
+		f.TriggerFetchRemotes([]string{"remote"})
 
 		assert.EventuallyWithT(t, func(c *assert.CollectT) {
 			assert.True(c, f.IsFetching())
@@ -46,7 +46,7 @@ func TestFetcher(t *testing.T) {
 		assert.False(t, f.IsFetching())
 	}
 
-	f.TriggerFetch([]string{"remote"})
+	f.TriggerFetchRemotes([]string{"remote"})
 	r.RsCh <- &protobuf.GitRepositoryStatus{
 		SelectedCommitId: "id-5",
 	}

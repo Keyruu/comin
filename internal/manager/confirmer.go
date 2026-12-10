@@ -51,6 +51,9 @@ type Confirmer struct {
 
 	broker *broker.Broker
 	reason string
+	// forgetOnCancel is set by ForgetCancelledSubmission; the stock Git behavior
+	// keeps the submitted generation so an operator can still confirm it.
+	forgetOnCancel bool
 }
 
 func NewConfirmer(broker *broker.Broker, mode Mode, duration time.Duration, reason string) *Confirmer {
@@ -97,6 +100,14 @@ func (c *Confirmer) Cancel() {
 	}
 }
 
+// ForgetCancelledSubmission makes a cancel drop the submitted generation before
+// it publishes the cancel event, so a confirmation that arrives before the
+// manager sees that event still cannot match it. Manifest mode needs it: the
+// cancel event reaches the manager asynchronously. Call it before Start.
+func (c *Confirmer) ForgetCancelledSubmission() {
+	c.forgetOnCancel = true
+}
+
 func (c *Confirmer) Start() {
 	go c.start()
 }
@@ -136,13 +147,23 @@ func (c *Confirmer) start() {
 				e := &protobuf.Event_ConfirmationConfirmed{Uuid: command.uuid}
 				c.broker.Publish(&protobuf.Event{Type: &protobuf.Event_ConfirmationConfirmedType{ConfirmationConfirmedType: e}, CreatedAt: timestamppb.New(time.Now().UTC())})
 			case "cancel":
-				logrus.Infof("confirmer: confirmation of generation %s has been cancelled", command.uuid)
+				// A cancel command has no uuid: it cancels the submitted generation.
+				uuid := command.uuid
+				if uuid == "" {
+					uuid = c.state.Submitted
+				}
+				logrus.Infof("confirmer: confirmation of generation %s has been cancelled", uuid)
 				c.state.Confirmed = ""
 				c.state.AutoconfirmStarted = wrapperspb.Bool(false)
 				if c.timer != nil {
 					c.timer.Stop()
 				}
-				e := &protobuf.Event_ConfirmationCancelled{Uuid: command.uuid}
+				if c.forgetOnCancel && uuid == c.state.Submitted {
+					logrus.Infof("confirmer: forgetting the cancelled submission %s", uuid)
+					c.state.Submitted = ""
+					c.state.Confirmed = ""
+				}
+				e := &protobuf.Event_ConfirmationCancelled{Uuid: uuid}
 				c.broker.Publish(&protobuf.Event{Type: &protobuf.Event_ConfirmationCancelledType{ConfirmationCancelledType: e}, CreatedAt: timestamppb.New(time.Now().UTC())})
 			}
 		case <-timer:

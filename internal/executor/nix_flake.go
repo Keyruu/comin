@@ -73,7 +73,7 @@ func (n *GitNixFlake) Eval(ctx context.Context, source *protobuf.Source, stdout,
 	return
 }
 
-func (n *GitNixFlake) Build(ctx context.Context, drvPath string, stdout, stdin io.WriteCloser) (err error) {
+func (n *GitNixFlake) Build(ctx context.Context, drvPath, outPath string, stdout, stdin io.WriteCloser) (err error) {
 	return buildWithFlake(ctx, drvPath, stdout, stdin)
 }
 

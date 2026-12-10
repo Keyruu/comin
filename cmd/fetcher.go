@@ -10,7 +10,7 @@ import (
 
 var fetchCmd = &cobra.Command{
 	Use:   "fetch",
-	Short: "Trigger a fetch of all Git remotes",
+	Short: "Trigger a fetch of the remote repository or of the manifest",
 	Args:  cobra.MinimumNArgs(0),
 	Run: func(cmd *cobra.Command, args []string) {
 		if unixSocketPath == "" {
@@ -24,7 +24,7 @@ var fetchCmd = &cobra.Command{
 			logrus.Fatal(err)
 		}
 		c.Fetch()
-		fmt.Printf("All remotes have been fetched.")
+		fmt.Printf("A fetch has been triggered.")
 	},
 }
 

@@ -134,8 +134,12 @@ func handler(event *protobuf.Event) error {
 	case *protobuf.Event_BuildStartedType:
 		g := event.Type.(*protobuf.Event_BuildStartedType).BuildStartedType.Generation
 		if g.BuildReason == builder.BuildReasonNeedBuild {
-			git := getGitFromGeneration(g)
-			message = fmt.Sprintf("A new commit from %s/%s is building.", git.SelectedRemoteName, git.SelectedBranchName)
+			if manifest := g.GetSource().GetManifest(); manifest != nil {
+				message = fmt.Sprintf("The manifest revision %s is building.", manifest.Rev)
+			} else {
+				git := getGitFromGeneration(g)
+				message = fmt.Sprintf("A new commit from %s/%s is building.", git.SelectedRemoteName, git.SelectedBranchName)
+			}
 		}
 	case *protobuf.Event_BuildFinishedType:
 		dpl := event.Type.(*protobuf.Event_BuildFinishedType).BuildFinishedType.Generation

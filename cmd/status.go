@@ -42,6 +42,20 @@ func longStatus(status *pb.State) {
 			)
 		}
 	}
+	if manifestStatus := status.Fetcher.GetManifestStatus(); manifestStatus != nil {
+		fmt.Printf("    Manifest %s\n", manifestStatus.Url)
+		if manifestStatus.Manifest != nil {
+			fmt.Printf("    Hostname %s\n", manifestStatus.Manifest.Hostname)
+			fmt.Printf("    Revision %s\n", manifestStatus.Manifest.Rev)
+			fmt.Printf("    Store path %s\n", manifestStatus.Manifest.StorePath)
+		}
+		if manifestStatus.FetchedAt != nil {
+			fmt.Printf("    Fetched %s\n", humanize.Time(manifestStatus.FetchedAt.AsTime()))
+		}
+		if manifestStatus.ErrorMsg != "" {
+			fmt.Printf("    Error: %s\n", manifestStatus.ErrorMsg)
+		}
+	}
 	fmt.Printf("  Builder\n")
 	if status.Builder.Generation != nil {
 		store.GenerationShow(status.Builder.Generation)

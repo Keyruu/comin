@@ -5,9 +5,29 @@ import "fmt"
 // getGitFromGeneration is a helper function to safely extract Git source from a Generation
 func getGitFromGeneration(g *Generation) *Git {
 	if g != nil && g.Source != nil {
-		return g.Source.GetGit()
+		// A manifest generation has no Git source: its fields stay empty.
+		if git := g.Source.GetGit(); git != nil {
+			return git
+		}
 	}
 	return &Git{}
+}
+
+// Revision returns the revision a generation was built from: the Git commit or
+// the manifest revision. Manifest mode has no commit and never invents one.
+func Revision(g *Generation) string {
+	if git := g.GetSource().GetGit(); git != nil {
+		return git.SelectedCommitId
+	}
+	return g.GetSource().GetManifest().GetRev()
+}
+
+// Hostname returns the hostname a generation was defined for.
+func Hostname(g *Generation) string {
+	if git := g.GetSource().GetGit(); git != nil {
+		return git.Hostname
+	}
+	return g.GetSource().GetManifest().GetHostname()
 }
 
 // Short return a short line for each logs.

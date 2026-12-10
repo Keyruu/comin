@@ -62,7 +62,7 @@ func (n ExecutorMock) Eval(ctx context.Context, source *protobuf.Source, stdout,
 		return "", "", n.machineId, fmt.Errorf("An error occured")
 	}
 }
-func (n ExecutorMock) Build(ctx context.Context, drvPath string, stdout, stdin io.WriteCloser) (err error) {
+func (n ExecutorMock) Build(ctx context.Context, drvPath, outPath string, stdout, stdin io.WriteCloser) (err error) {
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
@@ -101,14 +101,14 @@ func TestBuild(t *testing.T) {
 	bc.Start()
 	dc := NewConfirmer(bk, Without, 0, "")
 	dc.Start()
-	m := New(s, prometheus.New(), scheduler.New(), f, b, d, "", "", e, bc, dc, bk, emptyConfigurationOperations)
+	m := New(s, prometheus.New(), scheduler.New(), f, b, d, "", "", e, bc, dc, bk, emptyConfigurationOperations, nil)
 	go m.Run(t.Context())
 	assert.False(t, m.Fetcher.GetState().IsFetching.GetValue())
 	assert.False(t, m.Builder.State().IsEvaluating.GetValue())
 	assert.False(t, m.Builder.State().IsBuilding.GetValue())
 
 	commitId := "id-1"
-	f.TriggerFetch([]string{"remote"})
+	f.TriggerFetchRemotes([]string{"remote"})
 	r.RsCh <- &protobuf.GitRepositoryStatus{
 		SelectedCommitId: commitId,
 	}
@@ -128,7 +128,7 @@ func TestBuild(t *testing.T) {
 	}, 5*time.Second, 100*time.Millisecond)
 
 	commitId = "id-2"
-	f.TriggerFetch([]string{"remote"})
+	f.TriggerFetchRemotes([]string{"remote"})
 	r.RsCh <- &protobuf.GitRepositoryStatus{
 		SelectedCommitId: commitId,
 	}
@@ -153,7 +153,7 @@ func TestBuild(t *testing.T) {
 	}, 5*time.Second, 100*time.Millisecond)
 
 	// This simulates the success of a build
-	f.TriggerFetch([]string{"remote"})
+	f.TriggerFetchRemotes([]string{"remote"})
 	r.RsCh <- &protobuf.GitRepositoryStatus{
 		SelectedCommitId: "id-3",
 	}
@@ -168,7 +168,7 @@ func TestBuild(t *testing.T) {
 
 	// This simulates the success of another build and ensure this
 	// new build is the one proposed for deployment.
-	f.TriggerFetch([]string{"remote"})
+	f.TriggerFetchRemotes([]string{"remote"})
 	r.RsCh <- &protobuf.GitRepositoryStatus{
 		SelectedCommitId: "id-4",
 	}
@@ -182,7 +182,7 @@ func TestBuild(t *testing.T) {
 	}, 5*time.Second, 100*time.Millisecond)
 
 	// This simulates the push of new commit while building
-	f.TriggerFetch([]string{"remote"})
+	f.TriggerFetchRemotes([]string{"remote"})
 	r.RsCh <- &protobuf.GitRepositoryStatus{
 		SelectedCommitId: "id-5",
 	}
@@ -215,7 +215,7 @@ func TestDeploy(t *testing.T) {
 	bc.Start()
 	dc := NewConfirmer(bk, Without, 0, "")
 	dc.Start()
-	m := New(s, prometheus.New(), scheduler.New(), f, b, d, "", "", e, bc, dc, bk, emptyConfigurationOperations)
+	m := New(s, prometheus.New(), scheduler.New(), f, b, d, "", "", e, bc, dc, bk, emptyConfigurationOperations, nil)
 	go m.Run(t.Context())
 	assert.False(t, m.Fetcher.GetState().IsFetching.GetValue())
 	assert.False(t, m.Builder.State().IsEvaluating.GetValue())
@@ -245,10 +245,10 @@ func TestIncorrectMachineId(t *testing.T) {
 	bc.Start()
 	dc := NewConfirmer(bk, Without, 0, "")
 	dc.Start()
-	m := New(s, prometheus.New(), scheduler.New(), f, b, d, "the-test-machine-id", "", e, bc, dc, bk, emptyConfigurationOperations)
+	m := New(s, prometheus.New(), scheduler.New(), f, b, d, "the-test-machine-id", "", e, bc, dc, bk, emptyConfigurationOperations, nil)
 	go m.Run(t.Context())
 
-	f.TriggerFetch([]string{"remote"})
+	f.TriggerFetchRemotes([]string{"remote"})
 	r.RsCh <- &protobuf.GitRepositoryStatus{
 		SelectedCommitId: "id",
 	}
@@ -277,10 +277,10 @@ func TestCorrectMachineId(t *testing.T) {
 	bc.Start()
 	dc := NewConfirmer(bk, Without, 0, "")
 	dc.Start()
-	m := New(s, prometheus.New(), scheduler.New(), f, b, d, "the-test-machine-id", "", e, bc, dc, bk, emptyConfigurationOperations)
+	m := New(s, prometheus.New(), scheduler.New(), f, b, d, "the-test-machine-id", "", e, bc, dc, bk, emptyConfigurationOperations, nil)
 	go m.Run(t.Context())
 
-	f.TriggerFetch([]string{"remote"})
+	f.TriggerFetchRemotes([]string{"remote"})
 	r.RsCh <- &protobuf.GitRepositoryStatus{
 		SelectedCommitId: "id",
 	}
@@ -309,7 +309,7 @@ func TestManagerWithDarwinConfiguration(t *testing.T) {
 	bc.Start()
 	dc := NewConfirmer(bk, Without, 0, "")
 	dc.Start()
-	m := New(s, prometheus.New(), scheduler.New(), f, b, d, "darwin-machine-id", "", e, bc, dc, bk, emptyConfigurationOperations)
+	m := New(s, prometheus.New(), scheduler.New(), f, b, d, "darwin-machine-id", "", e, bc, dc, bk, emptyConfigurationOperations, nil)
 
 	// Verify the manager was created with the correct configuration attribute
 	assert.Equal(t, "darwin-machine-id", m.machineId)

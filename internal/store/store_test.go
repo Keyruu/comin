@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/nlewo/comin/internal/broker"
 	"github.com/nlewo/comin/pkg/protobuf"
 	"github.com/stretchr/testify/assert"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -205,7 +207,7 @@ func TestLastDeployment(t *testing.T) {
 	tmp := t.TempDir()
 	bk := broker.New()
 	bk.Start()
-	s, _ := New(bk, "state.json", tmp+"/gcroots", 2, 2, 5)
+	s, _ := New(bk, tmp+"/state.json", tmp+"/gcroots", 2, 2, 5)
 	ok, _ := s.LastDeployment()
 	assert.False(t, ok)
 	s.NewDeployment(&protobuf.Generation{Uuid: "1"}, "", "", "", "")
@@ -336,4 +338,74 @@ func TestLoadFailsInterruptedDeployment(t *testing.T) {
 	assert.Nil(t, err)
 	assert.Equal(t, StatusToString(Done), loaded.Status)
 	assert.Empty(t, loaded.ErrorMsg)
+}
+
+func TestNewManifestGeneration(t *testing.T) {
+	tmp := t.TempDir()
+	bk := broker.New()
+	bk.Start()
+	defer bk.Stop()
+
+	s, err := New(bk, tmp+"/state.json", tmp+"/gcroots", 1, 1, 1)
+	assert.Nil(t, err)
+
+	g := s.NewManifestGeneration(&protobuf.Manifest{
+		Hostname:  "shard",
+		Rev:       "0123456789abcdef0123456789abcdef01234567",
+		StorePath: "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-nixos-system-shard",
+	}, 3)
+
+	assert.NotEmpty(t, g.Uuid)
+	assert.Nil(t, g.Source.GetGit())
+	manifest := g.Source.GetManifest()
+	assert.Equal(t, "0123456789abcdef0123456789abcdef01234567", manifest.Rev)
+	assert.Equal(t, "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-nixos-system-shard", manifest.StorePath)
+	assert.Equal(t, EvalInit.String(), g.EvalStatus)
+	assert.Equal(t, BuildInit.String(), g.BuildStatus)
+	assert.Equal(t, int32(3), g.BuildAttemptsLimit)
+}
+
+// TestLoadOlderGitStateFailsNot proves a state file written by an older comin
+// (no Source, deprecated Git fields) is still read and migrated.
+func TestLoadOlderGitStateFailsNot(t *testing.T) {
+	tmp := t.TempDir()
+	bk := broker.New()
+	bk.Start()
+	defer bk.Stop()
+
+	persisted := &protobuf.Store{
+		Generations: []*protobuf.Generation{
+			{
+				Uuid:               "old-generation",
+				Hostname:           "machine",
+				SelectedRemoteName: "origin",
+				SelectedBranchName: "main",
+				SelectedCommitId:   "old-commit",
+				OutPath:            "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-nixos-system-old",
+				EvalStatus:         Evaluated.String(),
+				BuildStatus:        Built.String(),
+			},
+		},
+		Deployer:                     &protobuf.DeployerState{},
+		DeploymentBootEntryCapacity:  1,
+		DeploymentSuccessfulCapacity: 1,
+		DeploymentAnyCapacity:        1,
+	}
+	marshaler := protojson.MarshalOptions{UseProtoNames: true, EmitUnpopulated: true, AllowPartial: true}
+	content, err := marshaler.Marshal(persisted)
+	assert.Nil(t, err)
+	assert.Nil(t, os.WriteFile(tmp+"/state.json", content, 0644))
+
+	s, err := New(bk, tmp+"/state.json", tmp+"/gcroots", 1, 1, 1)
+	assert.Nil(t, err)
+	assert.Nil(t, s.Load())
+
+	g, err := s.GenerationGet("old-generation")
+	assert.Nil(t, err)
+	git := g.Source.GetGit()
+	if assert.NotNil(t, git) {
+		assert.Equal(t, "old-commit", git.SelectedCommitId)
+		assert.Equal(t, "origin", git.SelectedRemoteName)
+	}
+	assert.Equal(t, "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-nixos-system-old", g.OutPath)
 }

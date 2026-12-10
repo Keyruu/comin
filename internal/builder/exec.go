@@ -29,7 +29,7 @@ func NewExec(r Runnable, timeout time.Duration) Exec {
 	return Exec{
 		runnable: r,
 		mu:       sync.Mutex{},
-		done:     make(chan struct{}),
+		done:     make(chan struct{}, 1),
 		timeout:  timeout,
 	}
 }

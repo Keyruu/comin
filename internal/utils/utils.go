@@ -40,6 +40,17 @@ func GetBootedAndCurrentStorepaths() (booted, current string) {
 	return
 }
 
+// CurrentSystem returns the store path of the running system, or "" when it
+// cannot be read. A manifest deploy uses it to avoid redeploying the output a
+// restart already activated.
+func CurrentSystem() string {
+	current, err := os.Readlink("/run/current-system")
+	if err != nil {
+		return ""
+	}
+	return current
+}
+
 func ReadMachineIdLinux() (machineId string, err error) {
 	machineIdBytes, err := os.ReadFile("/etc/machine-id")
 	machineId = strings.TrimSuffix(string(machineIdBytes), "\n")

@@ -35,7 +35,7 @@ func (s Scheduler) FetchRemotes(fetcher *fetcher.GitFetcher, remotes []types.Rem
 				gocron.NewTask(
 					func() {
 						logrus.Debugf("scheduler: running task for remote %s", remote.Name)
-						fetcher.TriggerFetch([]string{remote.Name})
+						fetcher.TriggerFetchRemotes([]string{remote.Name})
 					},
 				),
 				gocron.WithSingletonMode(gocron.LimitModeReschedule),
@@ -43,4 +43,16 @@ func (s Scheduler) FetchRemotes(fetcher *fetcher.GitFetcher, remotes []types.Rem
 			)
 		}
 	}
+}
+
+// PollManifest triggers a manifest poll at every interval. The first poll is
+// triggered by the daemon once the subscribers are ready.
+func (s Scheduler) PollManifest(trigger func(), interval int) {
+	logrus.Infof("scheduler: starting the manifest poll job with period %ds", interval)
+	_, _ = s.s.NewJob(
+		gocron.DurationJob(time.Duration(interval)*time.Second),
+		gocron.NewTask(trigger),
+		gocron.WithSingletonMode(gocron.LimitModeReschedule),
+		gocron.WithName("fetch-manifest"),
+	)
 }

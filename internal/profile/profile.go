@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"slices"
 
 	"github.com/nlewo/comin/internal/utils"
@@ -110,6 +111,16 @@ func SetSystemProfile(operation string, outPath string, dryRun bool) (profilePat
 		}
 	}
 	return
+}
+
+// SystemProfile returns the store path the comin system profile points at, or
+// "" when it does not exist. A switch is effective once it matches the output.
+func SystemProfile() string {
+	storepath, err := filepath.EvalSymlinks(cominProfileDir)
+	if err != nil {
+		return ""
+	}
+	return storepath
 }
 
 // RemoveProfilePath removes a profile path.

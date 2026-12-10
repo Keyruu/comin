@@ -38,7 +38,18 @@ func (f *GitFetcher) IsFetching() bool {
 	return f.isFetching.Load()
 }
 
-func (f *GitFetcher) TriggerFetch(remotes []string) {
+// TriggerFetch fetches all remotes of the repository.
+func (f *GitFetcher) TriggerFetch() {
+	remotes := make([]string, 0)
+	for _, r := range f.GetState().GetGitRepositoryStatus().GetRemotes() {
+		remotes = append(remotes, r.Name)
+	}
+	if len(remotes) > 0 {
+		f.TriggerFetchRemotes(remotes)
+	}
+}
+
+func (f *GitFetcher) TriggerFetchRemotes(remotes []string) {
 	f.submitRemotes <- remotes
 }
 
