@@ -6,6 +6,7 @@
 }:
 let
   cfg = config.services.comin;
+  isManifestUrl = value: builtins.match "https://[^/@?#[:space:]]+(/[^?#[:space:]]*)?" value != null;
 in
 {
   imports = [
@@ -20,12 +21,22 @@ in
           message = "You must set `networking.hostName` or `services.comin.hostname` explicitly in your NixOS configuration.";
         }
         {
-          assertion = cfg.repositoryType == "nix" || cfg.repositoryType == "flake" && cfg.systemAttr == null;
+          assertion = cfg.manifest != null || cfg.repositoryType == "nix" || cfg.systemAttr == null;
           message = "When the `services.comin.repositoryType` is `flake`, the configuration attribute `services.comin.systemAttr` must not be set.";
         }
         {
-          assertion = cfg.repositoryType == "flake" || cfg.repositoryType == "nix" && cfg.systemAttr != null;
-          message = "When the `services.comin.repositoryType` is `nix`, the the configuration attribute `services.comin.systemAttr` must be set.";
+          assertion = cfg.manifest != null || cfg.repositoryType == "flake" || cfg.systemAttr != null;
+          message = "When the `services.comin.repositoryType` is `nix`, the configuration attribute `services.comin.systemAttr` must be set.";
+        }
+      ]
+      ++ lib.optionals (cfg.manifest != null) [
+        {
+          assertion = cfg.remotes == [ ] && !cfg.submodules;
+          message = "`services.comin.manifest` requires empty `services.comin.remotes` and disabled `services.comin.submodules`.";
+        }
+        {
+          assertion = isManifestUrl cfg.manifest.url && isManifestUrl cfg.manifest.cacheUrl;
+          message = "`services.comin.manifest.url` and `services.comin.manifest.cacheUrl` must be HTTPS URLs without credentials, queries, or fragments.";
         }
       ];
     })
@@ -50,12 +61,51 @@ in
           default = config.networking.hostName;
           defaultText = lib.literalExpression "config.networking.hostName";
           description = ''
-            The name of the configuration to evaluate and deploy.
-            This value is used by comin to evaluate the flake output
-            nixosConfigurations."<hostname>" or darwinConfigurations."<hostname>".
+            The name of the configuration to deploy. In Git mode, comin uses
+            it to evaluate the flake output nixosConfigurations."<hostname>"
+            or darwinConfigurations."<hostname>". In manifest mode, the
+            manifest hostname must match this value.
             Defaults to networking.hostName - you MUST set either this option
             or networking.hostName in your configuration.
           '';
+        };
+        manifest = mkOption {
+          default = null;
+          description = ''
+            Deploy an already built NixOS system closure from an HTTPS manifest
+            and a trusted, signed binary cache, without cloning Git or building
+            on the target. Leave unset to use Git mode. Requires empty remotes
+            and disabled submodules. Manifest mode keeps its state separately
+            in `/var/lib/comin-manifest`.
+          '';
+          type = nullOr (submodule {
+            options = {
+              url = mkOption {
+                type = str;
+                description = "HTTPS URL of the deployment manifest.";
+              };
+              cacheUrl = mkOption {
+                type = str;
+                description = "HTTPS URL of the binary cache containing the signed closure.";
+              };
+              pollInterval = mkOption {
+                type = ints.positive;
+                default = 60;
+                description = "Seconds between manifest fetches.";
+              };
+              operation = mkOption {
+                type = enum [
+                  "test"
+                  "switch"
+                ];
+                default = "test";
+                description = ''
+                  Activate the closure for this boot (`test`), or also make it
+                  the boot default (`switch`).
+                '';
+              };
+            };
+          });
         };
         repositoryType = mkOption {
           type = enum [
@@ -181,7 +231,8 @@ in
           };
         };
         remotes = mkOption {
-          description = "Ordered list of repositories to pull.";
+          description = "Ordered list of repositories to pull in Git mode.";
+          default = [ ];
           type = listOf (submodule {
             options = {
               name = mkOption {
@@ -355,7 +406,8 @@ in
             `COMIN_GIT_SHA`, `COMIN_GIT_REF`, `COMIN_GIT_MSG`,
             `COMIN_HOSTNAME`, `COMIN_GENERATION`, `COMIN_STATUS`
             (one of `init`, `running`, `done` or `failed`) and
-            `COMIN_ERROR_MSG`.
+            `COMIN_ERROR_MSG`. In manifest mode, `COMIN_REVISION` holds the
+            manifest revision and the Git variables are empty.
           '';
           type = nullOr path;
           default = null;

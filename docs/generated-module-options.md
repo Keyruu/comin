@@ -531,9 +531,10 @@ string
 
 
 
-The name of the configuration to evaluate and deploy\.
-This value is used by comin to evaluate the flake output
-nixosConfigurations\.“\<hostname>” or darwinConfigurations\.“\<hostname>”\.
+The name of the configuration to deploy\. In Git mode, comin uses
+it to evaluate the flake output nixosConfigurations\.“\<hostname>”
+or darwinConfigurations\.“\<hostname>”\. In manifest mode, the
+manifest hostname must match this value\.
 Defaults to networking\.hostName - you MUST set either this option
 or networking\.hostName in your configuration\.
 
@@ -578,6 +579,100 @@ null or string
 ```nix
 null
 ```
+
+
+
+## services\.comin\.manifest
+
+
+
+Deploy an already built NixOS system closure from an HTTPS manifest
+and a trusted, signed binary cache, without cloning Git or building
+on the target\. Leave unset to use Git mode\. Requires empty remotes
+and disabled submodules\. Manifest mode keeps its state separately
+in ` /var/lib/comin-manifest `\.
+
+
+
+*Type:*
+null or (submodule)
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+## services\.comin\.manifest\.cacheUrl
+
+
+
+HTTPS URL of the binary cache containing the signed closure\.
+
+
+
+*Type:*
+string
+
+
+
+## services\.comin\.manifest\.operation
+
+
+
+Activate the closure for this boot (` test `), or also make it
+the boot default (` switch `)\.
+
+
+
+*Type:*
+one of “test”, “switch”
+
+
+
+*Default:*
+
+```nix
+"test"
+```
+
+
+
+## services\.comin\.manifest\.pollInterval
+
+
+
+Seconds between manifest fetches\.
+
+
+
+*Type:*
+positive integer, meaning >0
+
+
+
+*Default:*
+
+```nix
+60
+```
+
+
+
+## services\.comin\.manifest\.url
+
+
+
+HTTPS URL of the deployment manifest\.
+
+
+
+*Type:*
+string
 
 
 
@@ -626,7 +721,8 @@ environment variables: ` COMIN_PHASE ` (set to ` deploy `),
 ` COMIN_GIT_SHA `, ` COMIN_GIT_REF `, ` COMIN_GIT_MSG `,
 ` COMIN_HOSTNAME `, ` COMIN_GENERATION `, ` COMIN_STATUS `
 (one of ` init `, ` running `, ` done ` or ` failed `) and
-` COMIN_ERROR_MSG `\.
+` COMIN_ERROR_MSG `\. In manifest mode, ` COMIN_REVISION ` holds the
+manifest revision and the Git variables are empty\.
 
 
 
@@ -656,12 +752,20 @@ pkgs.writers.writeBash "post" "echo $COMIN_GIT_SHA";
 
 
 
-Ordered list of repositories to pull\.
+Ordered list of repositories to pull in Git mode\.
 
 
 
 *Type:*
 list of (submodule)
+
+
+
+*Default:*
+
+```nix
+[ ]
+```
 
 
 

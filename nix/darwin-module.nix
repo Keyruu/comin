@@ -18,6 +18,10 @@ in
   config = lib.mkIf cfg.services.comin.enable {
     assertions = [
       {
+        assertion = cfg.services.comin.manifest == null;
+        message = "`services.comin.manifest` is only supported on NixOS.";
+      }
+      {
         assertion = package != null;
         message = "`services.comin.package` cannot be null.";
       }

@@ -48,16 +48,27 @@
         default = self.packages."${system}".comin;
         generate-module-options = optionsDocFor."${system}".optionsDocCommonMarkGenerator;
       });
-      checks = forAllSystems (system: {
-        module-options-doc = optionsDocFor."${system}".checkOptionsDocCommonMark;
-        # I don't understand why nix flake check does't build packages.default
-        package = self.packages."${system}".comin;
-        formatting = treefmtStack.${system}.config.build.check self;
-        lint = import ./nix/lint.nix {
-          pkgs = nixpkgsFor."${system}";
-          comin = self.packages."${system}".comin;
-        };
-      });
+      checks = forAllSystems (
+        system:
+        {
+          module-options-doc = optionsDocFor."${system}".checkOptionsDocCommonMark;
+          # I don't understand why nix flake check does't build packages.default
+          package = self.packages."${system}".comin;
+          formatting = treefmtStack.${system}.config.build.check self;
+          lint = import ./nix/lint.nix {
+            pkgs = nixpkgsFor."${system}";
+            comin = self.packages."${system}".comin;
+          };
+        }
+        // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+          manifest-deploy = import ./nix/manifest-deploy-test.nix {
+            inherit (nixpkgs.lib.nixos) runTest;
+            pkgs = nixpkgsFor.${system};
+            cominModule = self.nixosModules.comin;
+            comin = self.packages.${system}.comin;
+          };
+        }
+      );
       nixosModules = {
         comin = nixpkgs.lib.modules.importApply ./nix/module.nix { inherit self; };
         default = self.nixosModules.comin;

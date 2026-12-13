@@ -6,12 +6,13 @@
 }:
 let
   cfg = config;
+  inherit (cfg.services.comin) manifest;
   yaml = pkgs.formats.yaml { };
 in
 rec {
   cominConfig = {
     hostname = cfg.services.comin.hostname;
-    state_dir = "/var/lib/comin";
+    state_dir = if manifest == null then "/var/lib/comin" else "/var/lib/comin-manifest";
     repository_type = cfg.services.comin.repositoryType;
     repository_subdir = cfg.services.comin.repositorySubdir;
     submodules = cfg.services.comin.submodules;
@@ -35,6 +36,13 @@ rec {
     build_attempts_limit = cfg.services.comin.buildAttemptsLimit;
     build_retry_timer = cfg.services.comin.buildRetryTimer;
   }
+  // (lib.optionalAttrs (manifest != null) {
+    manifest = {
+      inherit (manifest) url operation;
+      cache_url = manifest.cacheUrl;
+      poll_interval = manifest.pollInterval;
+    };
+  })
   // (lib.optionalAttrs (cfg.services.comin.sshAllowedSignersPath != null) {
     ssh_allowed_signers_path = cfg.services.comin.sshAllowedSignersPath;
   })
