@@ -394,11 +394,15 @@ func (m *Manager) reconcileManifest(ctx context.Context) {
 // manifestDeployed reports whether the published output is in effect, or is
 // staged for the next boot, so it must not be enqueued again.
 func (m *Manager) manifestDeployed(outPath, operation string) bool {
-	// The running system is the only proof an activation succeeded: the Linux
-	// deployer writes the system profile before it runs switch-to-configuration,
-	// so a stale profile or a done record must never mask a rollback.
 	if m.currentSystem() != outPath {
 		return m.manifestStagedForReboot(outPath, operation)
+	}
+	// switch-to-configuration can update both host links before reporting
+	// failed units. Let the next verified poll retry that activation.
+	previous := m.deployer.Deployment()
+	if previous != nil && previous.Status == store.StatusToString(store.Failed) &&
+		previous.Operation == operation && previous.Generation.GetOutPath() == outPath {
+		return false
 	}
 	if operation == types.OperationSwitch {
 		return m.systemProfile() == outPath

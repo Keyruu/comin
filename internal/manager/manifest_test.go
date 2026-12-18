@@ -528,6 +528,24 @@ func TestManifestFailedActivationIsRetriedOnNextPoll(t *testing.T) {
 	h.waitDeploymentDone(t)
 }
 
+func TestManifestFailedSwitchRetriesWithMatchingHostPaths(t *testing.T) {
+	// NixOS can update both links before reporting failed systemd units.
+	h := newManifestHarness(t, manifestHarnessOptions{
+		manifest:    types.Manifest{Operation: types.OperationSwitch},
+		previous:    manifestDeployment(types.OperationSwitch, store.Failed, manifestOutA),
+		host:        &mockedHost{current: manifestOutA, profile: manifestOutA},
+		confirmMode: Without,
+	})
+
+	h.publish(manifestOutA)
+	h.expectActivation(t, manifestOutA+" switch")
+	h.waitDeploymentDone(t)
+	h.expectEvaluation(t, manifestOutA)
+	h.publish(manifestOutA)
+	h.expectNoEvaluation(t)
+	h.expectNoActivation(t)
+}
+
 func TestManifestRestartUsesHostState(t *testing.T) {
 	// The output is the running system while the store has no deployment for
 	// it, as after a restart with a lost or older state file.
