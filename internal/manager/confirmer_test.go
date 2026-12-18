@@ -25,6 +25,25 @@ func TestConfirmerSubmit(t *testing.T) {
 	}, 1*time.Second, 100*time.Millisecond)
 }
 
+func TestManualDeploySubmissionEvent(t *testing.T) {
+	bk := broker.New()
+	bk.Start()
+	defer bk.Stop()
+	events := bk.Subscribe("desktop")
+	c := NewConfirmer(bk, Manual, 0, "deploy")
+	c.Start()
+	c.Submit("uuid1")
+	select {
+	case event := <-events:
+		request := event.GetConfirmationSubmittedType()
+		assert.Equal(t, "manual", request.GetMode())
+		assert.Equal(t, "uuid1", request.GetUuid())
+		assert.Equal(t, request.GetUuid(), c.status().Submitted)
+	case <-time.After(time.Second):
+		t.Fatal("no deployment confirmation event")
+	}
+}
+
 func TestConfirmerManual(t *testing.T) {
 	bk := broker.New()
 	bk.Start()

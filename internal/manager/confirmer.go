@@ -128,6 +128,13 @@ func (c *Confirmer) start() {
 				switch Mode(c.state.Mode) {
 				case Manual:
 					logrus.Infof("confirmer: generation %s has been submitted", command.uuid)
+					if c.reason == "deploy" && c.state.Confirmed != command.uuid {
+						e := &protobuf.Event_ConfirmationSubmitted{Mode: "manual", Uuid: command.uuid}
+						c.broker.Publish(&protobuf.Event{
+							Type:      &protobuf.Event_ConfirmationSubmittedType{ConfirmationSubmittedType: e},
+							CreatedAt: timestamppb.Now(),
+						})
+					}
 				case Without:
 					logrus.Infof("confirmer: generation %s has been submitted and confirmed", command.uuid)
 					c.state.Confirmed = command.uuid

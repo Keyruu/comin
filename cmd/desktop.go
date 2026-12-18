@@ -6,11 +6,13 @@ import (
 	"log"
 	"time"
 
+	"github.com/esiqveland/notify"
 	"github.com/gen2brain/beeep"
+	"github.com/godbus/dbus/v5"
 	"github.com/nlewo/comin/internal/builder"
+	"github.com/nlewo/comin/internal/store"
 	"github.com/nlewo/comin/pkg/client"
 	"github.com/nlewo/comin/pkg/protobuf"
-	"github.com/nlewo/comin/internal/store"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 )
@@ -28,7 +30,7 @@ var desktopCmd = &cobra.Command{
 			logrus.SetLevel(logrus.DebugLevel)
 		}
 		setAppName(title)
-		err := beeep.Notify(title, "Agent desktop notifications started.", []byte{})
+		err := beeep.Notify(title, "Agent desktop notifications started.", "")
 		if err != nil {
 			logrus.Warnf("failed to send the startup notification: %s", err)
 		}
@@ -44,17 +46,45 @@ var desktopCmd = &cobra.Command{
 			if err != nil {
 				logrus.Fatal(err)
 			}
-			ch := c.Stream(context.Background())
-			for streamer := range ch {
-				if streamer.FailureMsg != "" {
-					log.Fatalf("failed to consume to the event stream: %s", streamer.FailureMsg)
-				}
-				if err := handler(streamer.Event); err != nil {
-					log.Fatalf("handler error: %s", err)
-				}
-			}
+			defer c.Close()
+			watchDesktop(c)
 		}
 	},
+}
+
+func watchDesktop(c client.Client) {
+	actions := make(chan *notify.ActionInvokedSignal)
+	prompt := deploymentPrompt{client: c}
+	bus, err := dbus.ConnectSessionBus()
+	if err == nil {
+		defer func() { _ = bus.Close() }()
+		prompt.desktop, err = notify.New(bus, notify.WithOnAction(func(a *notify.ActionInvokedSignal) {
+			actions <- a
+		}))
+	}
+	if err != nil {
+		logrus.Warnf("desktop actions unavailable: %s", err)
+	}
+
+	events := c.Stream(context.Background())
+	for {
+		select {
+		case action := <-actions:
+			if err := prompt.act(action); err != nil {
+				logrus.Errorf("deployment approval: %s", err)
+			}
+		case streamer := <-events:
+			if streamer.FailureMsg != "" {
+				log.Fatalf("failed to consume the event stream: %s", streamer.FailureMsg)
+			}
+			if err := prompt.update(streamer.Event); err != nil {
+				logrus.Errorf("deployment prompt: %s", err)
+			}
+			if err := handler(streamer.Event); err != nil {
+				log.Fatalf("handler error: %s", err)
+			}
+		}
+	}
 }
 
 // setAppName sets the application name shown by the desktop environment
@@ -80,7 +110,7 @@ func scenario() {
 	time.Sleep(time.Second)
 
 	d := protobuf.Deployment{
-		Status:    store.StatusToString(store.Init),
+		Status:     store.StatusToString(store.Init),
 		Generation: &g,
 	}
 	e = protobuf.Event{Type: &protobuf.Event_DeploymentStartedType{DeploymentStartedType: &protobuf.Event_DeploymentStarted{Deployment: &d}}}
@@ -88,7 +118,7 @@ func scenario() {
 	time.Sleep(time.Second)
 
 	d = protobuf.Deployment{
-		Status:    store.StatusToString(store.Done),
+		Status:     store.StatusToString(store.Done),
 		Generation: &g,
 	}
 	e = protobuf.Event{Type: &protobuf.Event_DeploymentFinishedType{DeploymentFinishedType: &protobuf.Event_DeploymentFinished{Deployment: &d}}}
@@ -117,6 +147,8 @@ func handler(event *protobuf.Event) error {
 	switch v := event.Type.(type) {
 	default:
 		logrus.Errorf("unexpected type %T", v)
+	case *protobuf.Event_ConfirmationSubmittedType, *protobuf.Event_ConfirmationCancelledType, *protobuf.Event_ConfirmationConfirmedType:
+		// Handled by the deployment prompt.
 	case *protobuf.Event_Suspend_:
 		message = "The agent is suspended."
 	case *protobuf.Event_Resume_:
@@ -172,7 +204,7 @@ func handler(event *protobuf.Event) error {
 		message = pendingRebootMessage(v.ManagerState.GetState())
 	}
 	if message != "" {
-		err := beeep.Notify(title, message, []byte{})
+		err := beeep.Notify(title, message, "")
 		if err != nil {
 			logrus.Errorf("failed to send the notification: %s", err)
 		}
