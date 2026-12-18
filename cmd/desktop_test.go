@@ -55,25 +55,29 @@ func TestDeploymentPrompt(t *testing.T) {
 	f := &fakeDesktop{state: manifestState()}
 	p := deploymentPrompt{desktop: f, client: f}
 	f.state.DeployConfirmer.Submitted = "generation"
+	f.state.NeedToReboot = wrapperspb.Bool(true)
 	login := &protobuf.Event{Type: &protobuf.Event_ManagerState_{ManagerState: &protobuf.Event_ManagerState{State: f.state}}}
 	submit := &protobuf.Event{Type: &protobuf.Event_ConfirmationSubmittedType{ConfirmationSubmittedType: &protobuf.Event_ConfirmationSubmitted{Uuid: "generation"}}}
 	require.NoError(t, p.update(login))
 	require.NoError(t, p.update(submit))
 	require.Len(t, f.notes, 1)
-	assert.Contains(t, f.notes[0].Body, "012345678")
-	assert.Equal(t, []notify.Action{{Key: "later", Label: "Later"}, {Key: "install:generation", Label: "Install now"}}, f.notes[0].Actions)
+	assert.Equal(t, "nix-snowflake", f.notes[0].AppIcon)
+	assert.Equal(t, "Switch to revision 012345678?\n"+rebootRequiredMessage, f.notes[0].Body)
+	assert.Equal(t, []notify.Action{{Key: "default"}, {Key: "install:generation", Label: "Install now"}}, f.notes[0].Actions)
 
 	click := func(id uint32, key string) {
 		require.NoError(t, p.act(&notify.ActionInvokedSignal{ID: id, ActionKey: key}))
 	}
-	click(42, "later")
+	click(42, "default")
 	click(42, "install:generation")
 	assert.Empty(t, f.confirmed)
 	assert.Equal(t, "generation", f.state.DeployConfirmer.Submitted)
 
 	p = deploymentPrompt{desktop: f, client: f}
+	f.state.NeedToReboot = wrapperspb.Bool(false)
 	require.NoError(t, p.update(submit))
 	require.Len(t, f.notes, 2)
+	assert.Equal(t, "Switch to revision 012345678?", f.notes[1].Body)
 	click(41, "install:generation")
 	click(42, "install:old")
 	f.state.DeployConfirmer.Submitted = "new"

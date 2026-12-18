@@ -30,10 +30,6 @@ var desktopCmd = &cobra.Command{
 			logrus.SetLevel(logrus.DebugLevel)
 		}
 		setAppName(title)
-		err := beeep.Notify(title, "Agent desktop notifications started.", "")
-		if err != nil {
-			logrus.Warnf("failed to send the startup notification: %s", err)
-		}
 
 		test, _ := cmd.Flags().GetBool("test")
 		if test {
@@ -79,6 +75,9 @@ func watchDesktop(c client.Client) {
 			}
 			if err := prompt.update(streamer.Event); err != nil {
 				logrus.Errorf("deployment prompt: %s", err)
+			}
+			if prompt.note != 0 && (streamer.Event.GetManagerState() != nil || streamer.Event.GetResume() != nil) {
+				continue
 			}
 			if err := handler(streamer.Event); err != nil {
 				log.Fatalf("handler error: %s", err)
@@ -129,7 +128,10 @@ func scenario() {
 	handler(&e) // nolint: errcheck
 }
 
-const rebootRequiredMessage = "The machine needs to be rebooted to take the deployment into account."
+const (
+	desktopIcon           = "nix-snowflake"
+	rebootRequiredMessage = "The current system needs a reboot."
+)
 
 // pendingRebootMessage returns the notification to show for the state
 // received when the event stream starts, or an empty string if no reboot
@@ -204,7 +206,7 @@ func handler(event *protobuf.Event) error {
 		message = pendingRebootMessage(v.ManagerState.GetState())
 	}
 	if message != "" {
-		err := beeep.Notify(title, message, "")
+		err := beeep.Notify(title, message, desktopIcon)
 		if err != nil {
 			logrus.Errorf("failed to send the notification: %s", err)
 		}

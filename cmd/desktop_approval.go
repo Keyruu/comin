@@ -69,14 +69,19 @@ func (p *deploymentPrompt) update(event *protobuf.Event) error {
 	if g == nil {
 		return nil
 	}
+	body := fmt.Sprintf("Switch to revision %.9s?", g.GetSource().GetManifest().GetRev())
+	if reminder := pendingRebootMessage(state); reminder != "" {
+		body += "\n" + reminder
+	}
 	var err error
 	p.note, err = p.desktop.SendNotification(notify.Notification{
 		AppName: title,
+		AppIcon: desktopIcon,
 		Summary: "NixOS update ready",
-		Body:    fmt.Sprintf("Switch to revision %.9s?", g.GetSource().GetManifest().GetRev()),
+		Body:    body,
 		Actions: []notify.Action{
-			// Some desktops use the first action for a click on the body.
-			{Key: "later", Label: "Later"},
+			// Dux hides an unlabeled default action and invokes it on body clicks.
+			notify.NewDefaultAction(""),
 			{Key: "install:" + p.uuid, Label: "Install now"},
 		},
 	})
@@ -88,7 +93,7 @@ func (p *deploymentPrompt) act(action *notify.ActionInvokedSignal) error {
 		return nil
 	}
 	switch action.ActionKey {
-	case "later":
+	case "default":
 		p.close()
 	case "install:" + p.uuid:
 		state, err := p.client.GetManagerState()
