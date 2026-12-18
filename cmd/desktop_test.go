@@ -63,13 +63,12 @@ func TestDeploymentPrompt(t *testing.T) {
 	require.Len(t, f.notes, 1)
 	assert.Equal(t, "nix-snowflake", f.notes[0].AppIcon)
 	assert.Equal(t, "Switch to revision 012345678?\n"+rebootRequiredMessage, f.notes[0].Body)
-	assert.Equal(t, []notify.Action{{Key: "default"}, {Key: "install:generation", Label: "Install now"}}, f.notes[0].Actions)
+	assert.Equal(t, []notify.Action{{Key: "install:generation", Label: "Install now"}}, f.notes[0].Actions)
 
 	click := func(id uint32, key string) {
 		require.NoError(t, p.act(&notify.ActionInvokedSignal{ID: id, ActionKey: key}))
 	}
 	click(42, "default")
-	click(42, "install:generation")
 	assert.Empty(t, f.confirmed)
 	assert.Equal(t, "generation", f.state.DeployConfirmer.Submitted)
 

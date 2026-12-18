@@ -80,8 +80,7 @@ func (p *deploymentPrompt) update(event *protobuf.Event) error {
 		Summary: "NixOS update ready",
 		Body:    body,
 		Actions: []notify.Action{
-			// Dux hides an unlabeled default action and invokes it on body clicks.
-			notify.NewDefaultAction(""),
+			// Dux Island only exposes the first action.
 			{Key: "install:" + p.uuid, Label: "Install now"},
 		},
 	})
@@ -92,18 +91,16 @@ func (p *deploymentPrompt) act(action *notify.ActionInvokedSignal) error {
 	if p.note == 0 || p.note != action.ID {
 		return nil
 	}
-	switch action.ActionKey {
-	case "default":
-		p.close()
-	case "install:" + p.uuid:
-		state, err := p.client.GetManagerState()
-		if err != nil {
-			return err
-		}
-		p.close()
-		if pendingDeployment(state).GetUuid() == p.uuid {
-			return p.client.Confirm(p.uuid, "deploy")
-		}
+	if action.ActionKey != "install:"+p.uuid {
+		return nil
 	}
-	return nil
+	state, err := p.client.GetManagerState()
+	if err != nil {
+		return err
+	}
+	p.close()
+	if pendingDeployment(state).GetUuid() != p.uuid {
+		return nil
+	}
+	return p.client.Confirm(p.uuid, "deploy")
 }
